@@ -1,0 +1,176 @@
+'use strict';
+/* BCR-Core v11 "Context-Hedge": tron nhieu chuyen gia chuoi Markov (3 luong x nhieu bac)
+ * bang trong so nhan (Hedge + fixed-share). Luon ra P hoac B: khong CHO, khong bo van.
+ * tile = xac suat uoc tinh trung thuc (co the < 50), KHONG phai cam ket thang. */
+const P0B = 0.5068, P0T = 0.0952, TIE_LIFT = 1.3;
+const ETA = 0.6, SHARE = 0.005, LR = 0.02;
+const AN = ['base'];
+const STREAMS = { bp: [8, 'Mẫu B/P'], fl: [8, 'Nhịp đảo'], rl: [4, 'Hình cầu'], rd: [3, 'Road phụ'] };
+const DECAYS = { f: 0.95, s: 0.999 };   // f: bam cau moi, s: nho lau
+const TN = [];
+const LABEL = { base: 'Nền bộ bài' };
+for (const [t, [K, ten]] of Object.entries(STREAMS))
+  for (let k = 1; k <= K; k++) for (const m of ['f', 's']) { const id = t + k + m; AN.push(id); LABEL[id] = ten + ' ' + k + (m === 'f' ? ' (ngắn hạn)' : ' (dài hạn)'); }
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const num = (x) => (Number.isFinite(+x) ? +x : 0);
+const PICK_MODE = 'free';
+const SC = ['n', 'hit', 'bh', 'll', 'llB', 'br', 'brB', 'dB', 'dP', 'dsum', 'kpush', 'tn', 'tz'];
+
+function newModel() {
+  const sc = {}; SC.forEach((k) => { sc[k] = 0; });
+  return { ver: 11, ctr: {}, w: AN.map(() => 1 / AN.length), an: AN.map(() => ({ n: 0, h: 0 })), cal: [0, 1, 0], sc, tails: {}, hands: 0, since: Date.now() };
+}
+function cleanModel(raw) {
+  const M = newModel();
+  if (!raw || typeof raw !== 'object') return M;
+  // du lieu engine cu: chi giu tails de khong hoc trung
+  for (const [b, t] of Object.entries(raw.tails || {}).slice(0, 200))
+    if (/^[A-Z0-9_-]{1,12}$/.test(b) && /^[BPT]{0,120}$/.test(t)) M.tails[b] = t;
+  if (raw.ver !== 11) return M;
+  for (const [k, c] of Object.entries(raw.ctr || {}).slice(0, 20000))
+    if (/^(bp|fl|rl|rd)\d[fs]:[BPR0-9\-.]{1,30}$/.test(k) && Array.isArray(c)) M.ctr[k] = [Math.max(0, num(c[0])), Math.max(0, num(c[1]))];
+  if (Array.isArray(raw.w) && raw.w.length === AN.length) M.w = raw.w.map((x) => clamp(num(x), 1e-6, 1));
+  if (Array.isArray(raw.an) && raw.an.length === AN.length) M.an = raw.an.map((a) => ({ n: num(a && a.n), h: num(a && a.h) }));
+  if (Array.isArray(raw.cal) && raw.cal.length === 3) M.cal = raw.cal.map((x) => clamp(num(x), -3, 3));
+  SC.forEach((k) => { M.sc[k] = num(raw.sc && raw.sc[k]); });
+  M.hands = num(raw.hands); M.since = num(raw.since) || Date.now();
+  return M;
+}
+
+// mau road phu k neu van sau giong (same) hoac khac van truoc: R do, B xanh, - chua co
+function peek(lens, k, same) {
+  const C = lens.length - 1, c = same ? C : C + 1, r = same ? lens[C] : 0;
+  if (r === 0) return c >= k + 1 ? (lens[c - 1] === lens[c - 1 - k] ? 'R' : 'B') : '-';
+  if (c < k) return '-';
+  return lens[c - k] === r ? 'B' : 'R';
+}
+function contexts(nt) {
+  const L = nt.length, fl = [], runs = [], roads = [[], [], []];
+  for (let i = 0; i < L; i++) {
+    const same = i > 0 && nt[i] === nt[i - 1];
+    if (i) { fl.push(same ? '0' : '1'); for (let q = 0; q < 3; q++) { const c = peek(runs, q + 1, same); if (c !== '-') roads[q].push(c); } }
+    if (same) runs[runs.length - 1]++; else runs.push(1);
+  }
+  return AN.map((a) => {
+    if (a === 'base') return null;
+    const type = a.slice(0, 2), k = +a[2];
+    let key = null;
+    if (type === 'bp') key = L >= k ? nt.slice(-k) : null;
+    else if (type === 'fl') key = fl.length >= k ? fl.slice(-k).join('') : null;
+    else if (type === 'rl') key = runs.length >= k ? runs.slice(-k).map((r) => Math.min(r, 6)).join('.') : null;
+    else if (L && runs.length > k) key = peek(runs, k, true) + peek(runs, k, false) + roads[k - 1].slice(-5).join('');
+    return key == null ? null : a + ':' + key;
+  });
+}
+
+const logit = (p) => Math.log(p / (1 - p));
+function analyze(M, seq) {
+  const nt = seq.replace(/T/g, ''), last = nt.slice(-1), keys = contexts(nt);
+  const rows = AN.map((nm, i) => {
+    if (nm === 'base') return { nm, i, p: P0B, n: 0, khoa: '' };
+    const key = keys[i], c = key && M.ctr[key];
+    if (!key) return null;
+    const n = c ? c[0] : 0, s = c ? c[1] : 0;
+    // luong bp: dem Banker; fl/rl: dem "dao chieu" roi quy ve Banker
+    let p = (s + 0.5) / (n + 1);
+    if (nm.slice(0, 2) !== 'bp') p = last === 'B' ? 1 - p : p;
+    return { nm, i, key, p: clamp(p, 0.05, 0.95), n, khoa: key.split(':')[1] };
+  }).filter(Boolean);
+  let sw = 0, sp = 0, lw = 0, lp = 0;
+  rows.forEach((r) => {
+    const w = M.w[r.i]; sw += w; sp += w * r.p;
+    if (r.nm !== 'base') { const q = w * r.n / (r.n + 5); lw += q; lp += q * r.p; } // rieng cac chuyen gia cau
+  });
+  const lean = lw > 0 ? lp / lw : P0B;
+  const x = [1, logit(sp / sw), logit(lean)];
+  const pBn = clamp(1 / (1 + Math.exp(-x.reduce((t, v, j) => t + v * M.cal[j], 0))), 0.05, 0.95);
+  const side = Math.abs(lean - 0.5) > 1e-9 ? (lean > 0.5 ? 'B' : 'P') : 'B';
+  return { nt, last, rows, pBn, lean, side, x };
+}
+
+function decideCode(M, A) { return { code: A.side, side: A.side, lot: false, tOnly: false, sideLot: A.side }; }
+
+function learnHand(M, prefix, ch) {
+  const A = analyze(M, prefix), sc = M.sc;
+  M.hands++; sc.tn++;
+  if (ch === 'T') { sc.tz++; sc.kpush++; return; }
+  const y = ch === 'B' ? 1 : 0, p = clamp(A.pBn, 0.02, 0.98);
+  sc.n++; sc.hit += A.side === ch ? 1 : 0; sc.bh += y;
+  if (A.side === 'B') sc.dB++; else { sc.dP++; sc.dsum += y ? -1 : 1; }
+  sc.ll -= Math.log(y ? p : 1 - p); sc.llB -= Math.log(y ? P0B : 1 - P0B);
+  sc.br += (p - y) ** 2; sc.brB += (P0B - y) ** 2;
+  M.cal = M.cal.map((w, j) => clamp(w + LR * (y - p) * A.x[j] - LR * 0.01 * (w - (j === 1 ? 1 : 0)), -3, 3));
+  A.rows.forEach((r) => {
+    M.w[r.i] *= Math.pow(y ? r.p : 1 - r.p, ETA);
+    M.an[r.i].n++; if ((r.p >= 0.5 ? 1 : 0) === y) M.an[r.i].h++;
+  });
+  const sum = M.w.reduce((a, b) => a + b, 0);
+  M.w = M.w.map((w) => (1 - SHARE) * w / sum + SHARE / AN.length);
+  A.rows.forEach((r) => {
+    if (!r.key) return;
+    const c = M.ctr[r.key] || [0, 0];
+    const t = r.nm.slice(0, 2) === 'bp' ? y : (ch !== A.last ? 1 : 0);
+    M.ctr[r.key] = [c[0] * DECAYS[r.nm[3]] + 1, c[1] * DECAYS[r.nm[3]] + t];
+  });
+}
+
+function align(old, cur) {
+  const mo = Math.min(12, old.length);
+  for (let j = 0; j <= old.length - mo; j++) if (cur.startsWith(old.slice(j))) return old.length - j;
+  if (old.length >= 10) { const i = cur.lastIndexOf(old.slice(-10)); if (i >= 0) return i + 10; }
+  return -1;
+}
+function learnTable(M, ban, seq) {
+  const tail = M.tails[ban] || '', start = tail ? Math.max(0, align(tail, seq)) : 0;
+  for (let i = start; i < seq.length; i++) learnHand(M, seq.slice(0, i), seq[i]);
+  M.tails[ban] = seq.slice(-120);
+  return seq.length - start;
+}
+
+function gateOf(M) {
+  const s = M.sc, z = s.dP ? s.dsum / Math.sqrt(s.dP) : 0;
+  return { z: +z.toFixed(2), open: s.dP >= 400 && z >= 2.6 };
+}
+function gapFromTie(s) { let g = 0; while (g < s.length && s[s.length - 1 - g] !== 'T') g++; return g; }
+
+function predictNext(M, seq) {
+  const A = analyze(M, seq), side = A.side, gate = gateOf(M), gap = gapFromTie(seq);
+  const pSide = side === 'B' ? A.pBn : 1 - A.pBn, name = side === 'B' ? 'banker' : 'player';
+  const tile = Math.round(pSide * 1000) / 10;
+  const top = A.rows.filter((r) => r.nm !== 'base' && r.n > 0)
+    .sort((a, b) => M.w[b.i] * Math.abs(b.p - 0.5) - M.w[a.i] * Math.abs(a.p - 0.5)).slice(0, 6);
+  const agree = top.filter((r) => (r.p > 0.5 ? 'B' : 'P') === side).length;
+  const why = top.slice(0, 3).map((r) => LABEL[r.nm] + ' [' + r.khoa + ']: nghiêng ' + (r.p > 0.5 ? 'Banker' : 'Player') + ' (' + Math.round(r.n) + ' mẫu)');
+  if (!gate.open) why.push('Chưa có lợi thế thống kê: đây là gợi ý theo cầu, kết quả ván vẫn ngẫu nhiên.');
+  const pB = (1 - P0T) * A.pBn, pP = (1 - P0T) * (1 - A.pBn);
+  return {
+    code: side, name, tile, tile_ghi: 'xac suat uoc tinh phia chon thang (Hoa = hu)', dongthuan: top.length ? Math.round(agree / top.length * 100) : 50,
+    chonXs: pSide, che_do: PICK_MODE, gate, gap, why, lot: false, tOnly: false, phia: side, nguon: 'context_hedge',
+    muc: 'thap', tieR: 0.5, ngau_nhien: !gate.open, tinHieuHoa: false, pT: P0T, pP: +pP.toFixed(4), pB: +pB.toFixed(4),
+    hoa: { du_kien: P0T, nen: P0T, vuot_nen: 1, nguong_lot: +(TIE_LIFT * P0T).toFixed(4), gap, t20: (seq.slice(-20).match(/T/g) || []).length, tin_hieu: false, lot: false, t_only: false, phia_di_kem: null, ly_do_phia: null },
+    analysts: top.map((r) => ({ nm: r.nm, ten: LABEL[r.nm], khoa: r.khoa, n: Math.round(r.n), huong: r.p > 0.5 ? 'B' : 'P', luc: +((r.p - 0.5) * M.w[r.i]).toFixed(4) })),
+    tie_analysts: [],
+  };
+}
+function judge(code, r) {
+  if (code === 'CHO') return 'hoa';
+  if (code === 'T') return r === 'T' ? 'win' : 'lose';
+  if (code.length === 2) return r === 'T' || r === code[0] ? 'win' : 'lose';
+  return r === 'T' ? 'hoa' : r === code ? 'win' : 'lose';
+}
+function scoreOf(M) {
+  const s = M.sc, f = (v) => (s.n ? +(v / s.n).toFixed(4) : null);
+  const z = s.n ? (s.hit - (s.dB * P0B + s.dP * (1 - P0B))) / Math.sqrt(s.n * 0.25) : 0;
+  const edge = s.n ? (s.llB - s.ll) / s.n : 0;
+  const none = { n: 0, hit: 0, acc: null };
+  return {
+    n: s.n, hands: M.hands, contexts: Object.keys(M.ctr).length, since: M.since,
+    vsBanker: { gate: gateOf(M), gain: s.dsum, dP: s.dP, accBanker: f(s.bh), mode: PICK_MODE },
+    acc: f(s.hit), accFree: f(s.hit), picksB: s.dB, picksP: s.dP, accBaseline: f(s.dB * P0B + s.dP * (1 - P0B)),
+    push: s.kpush, cover: none, tieOnly: none, z: +z.toFixed(2), logLoss: f(s.ll), logLossBase: f(s.llB), edgeLL: +edge.toFixed(5), brier: f(s.br), brierBase: f(s.brB),
+    analysts: AN.map((a, i) => ({ ten: LABEL[a], w: +M.w[i].toFixed(3), n: M.an[i].n, acc: M.an[i].n ? +(M.an[i].h / M.an[i].n).toFixed(4) : null, z: M.an[i].n ? +((M.an[i].h - M.an[i].n / 2) / Math.sqrt(M.an[i].n / 4)).toFixed(2) : 0 })),
+    tie: { n: s.tn, rate: s.tn ? +(s.tz / s.tn).toFixed(4) : null, z: 0, logLoss: null, logLossBase: null, analysts: [] }, calibration: [],
+    verdict: s.n < 500 ? 'Đang thu thập dữ liệu (' + s.n + '/500 ván)' : (z > 2.58 && edge > 0 ? 'Có tín hiệu thống kê, cần kiểm chứng thêm.' : 'Chưa phát hiện lợi thế so với nền. Kết quả mỗi ván vẫn ngẫu nhiên.'),
+  };
+}
+module.exports = { PICK_MODE, gateOf, newModel, cleanModel, learnTable, learnHand, predictNext, scoreOf, judge, align, analyze, decideCode, P0B, P0T, AN, TN, LABEL, TIE_LIFT };
