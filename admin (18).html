@@ -1,0 +1,190 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>XVH Console</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap">
+<style>
+:root{color-scheme:light;--bg:#f3f5fb;--panel:#fff;--line:#dbe0ef;--ink:#10152b;--dim:#5d6583;--ok:#08794a;--no:#c11d33;--gold:#0fb5d4;--red:#e23b4e;--blue:#2376e5;--green:#139d63;--board:#fbfcff;--grid:#e3e7f3}
+:root[data-theme=dark]{color-scheme:dark;--bg:#070a14;--panel:#10162a;--line:#232d4d;--ink:#eaf0ff;--dim:#8f9bbf;--ok:#4fe3a3;--no:#ff7689;--gold:#35e0ff;--board:#0a0f1f;--grid:#1c2542}
+#theme{position:fixed;top:10px;right:10px;z-index:3}h1{padding-right:120px}
+.copy{margin:8px 0}
+*{box-sizing:border-box;margin:0}body{font:15px/1.45 Barlow,system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:1100px;margin:auto;padding:12px 12px 90px}
+[hidden]{display:none!important}button,input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:42px}button{cursor:pointer}:focus-visible{outline:2px solid var(--gold)}
+.on,.go{background:var(--gold);color:#191330;border-color:var(--gold);font-weight:600}h1,h2,.big{font-family:'Barlow Condensed',sans-serif;line-height:1.1}h3{margin:16px 0 6px;font-size:15px}
+#nav{overflow-x:auto;position:fixed;bottom:0;left:0;right:0;display:flex;gap:8px;padding:10px;background:var(--bg);border-top:1px solid var(--line);z-index:2}#nav button{flex:1}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.strip{display:flex;gap:8px;overflow-x:auto;padding:8px 0}
+.pick{flex:none;text-align:left;min-width:112px;display:flex;gap:8px;align-items:center}.pick small{display:block;opacity:.75}
+img{width:38px;height:38px;border-radius:50%;object-fit:cover;background:var(--line)}.hero{display:flex;gap:14px;align-items:center;padding:14px 0;border-bottom:2px solid var(--gold)}.hero img{width:92px;height:92px;border-radius:12px}.big{font-size:40px}
+.dim{color:var(--dim);font-size:13px}.win{color:var(--ok)}.lose{color:var(--no)}
+.board{display:grid;grid-auto-flow:column;grid-template-rows:repeat(6,26px);grid-auto-columns:26px;overflow-x:auto;background:var(--board) repeating-linear-gradient(0deg,transparent 0 25px,var(--grid) 25px 26px);border-radius:8px;min-height:156px}
+.board i{margin:2px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:600 11px Barlow;font-style:normal;color:#fff;border:4px solid var(--c)}.bead i{background:var(--c);border:0}
+.B,.Tài{--c:var(--red)}.P,.Xỉu{--c:var(--blue)}.T{--c:var(--green)}
+.scroll{max-height:420px;overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}th{position:sticky;top:0;background:var(--bg)}
+pre{background:var(--panel);padding:12px;border-radius:8px;overflow:auto;max-height:360px;font-size:12px}
+.list{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));margin-top:14px}.card{background:var(--panel);border-radius:12px;padding:14px;min-width:0;border-left:6px solid var(--gold)}.card.off{border-color:var(--red);opacity:.7}
+.card,.stat,#nav{box-shadow:0 8px 24px #0002}.card,.stat{border:1px solid var(--line);border-left:4px solid var(--gold);background:var(--panel);border-radius:14px}
+.stats{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin:10px 0}.stat{padding:12px}.stat b{display:block;font-size:28px}
+.bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:4px 0 10px}.bar span{display:block;height:100%;background:linear-gradient(90deg,var(--gold),var(--green))}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+@media(min-width:900px){body{max-width:1300px;padding-left:200px}#nav{right:auto;top:0;width:180px;flex-direction:column;border-top:0;border-right:1px solid var(--line)}#nav button{flex:none}}
+</style></head><body>
+<button id="theme" type="button"></button>
+<form id="login" style="max-width:340px;margin:18vh auto"><h1>XVH Console</h1><input id="pw" type="password" placeholder="Mật khẩu quản trị" style="width:100%;margin:12px 0"><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Mã 2FA (nếu đã bật)" style="width:100%;margin-bottom:12px"><button class="go" style="width:100%">Đăng nhập</button><p id="err" class="lose"></p></form>
+<main id="app" hidden><p id="note" class="dim" role="status"></p><div id="view"></div><nav id="nav"></nav></main>
+<script>
+const API=location.pathname.replace(/\/+$/,'')+'/api',$=s=>document.querySelector(s);
+let ses='',tab='dash',sel={},filter='all',last='';
+function h(t,a,...k){const e=document.createElement(t);for(const x in a||{}){x.startsWith('on')?e[x]=a[x]:e.setAttribute(x,a[x])}e.append(...k.flat().filter(v=>v!=null&&v!==false&&v!==''));return e}
+async function api(p,method,body){const r=await fetch(API+p,{method:method||'GET',headers:{Authorization:'Bearer '+ses,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});if(r.status===401&&p!=='/login')location.reload();const j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j}
+const fail=e=>$('#note').textContent=e.message;
+const copy=t=>navigator.clipboard.writeText(t).then(()=>$('#note').textContent='Đã sao chép',fail);
+$('#login').onsubmit=async e=>{e.preventDefault();try{ses=(await api('/login','POST',{password:$('#pw').value,otp:$('#otp').value})).session;$('#login').hidden=true;$('#app').hidden=false;go('dash');setInterval(()=>{if(tab!=='key'&&tab!=='doc'&&!document.hidden)load()},3000)}catch(x){$('#err').textContent=x.message}};
+const TABS={dash:'📊 Tổng quan',sec:'🛡️ Bảo mật',bcr:'Baccarat',tx:'Tài xỉu',key:'🔑 Token',doc:'📘 API'};
+function go(t){tab=t;last='';$('#note').textContent='';$('#view').replaceChildren();$('#nav').replaceChildren(...Object.entries(TABS).map(([k,v])=>h('button',{class:k===t?'on':'',onclick:()=>go(k)},v)));load()}
+// vẽ lại nhưng giữ vị trí cuộn và trạng thái JSON đang mở
+function paint(...n){const v=$('#view'),Q='.strip,.board,.scroll,pre',pos=[...v.querySelectorAll(Q)].map(e=>[e.scrollLeft,e.scrollTop]),open=v.querySelector('details')?.open;v.replaceChildren(...n.filter(Boolean));v.querySelectorAll(Q).forEach((e,i)=>{if(pos[i])[e.scrollLeft,e.scrollTop]=pos[i]});if(open&&v.querySelector('details'))v.querySelector('details').open=true}
+async function load(){const want=tab;try{if(want==='doc')return docs();if(want==='key')return await keys();if(want==='dash')return await dash();if(want==='sec')return await sec();const j=await api('/tx');if(want!==tab)return;
+ let hist=null;if(want==='bcr'){const t=j.bcr.find(x=>x.ban===sel.bcr)||j.bcr[0];if(t){sel.bcr=t.ban;hist=await api('/history/'+t.ban)}}
+ if(want!==tab)return;const sig=JSON.stringify([want,sel,filter,j.games,j.bcr,hist]);if(sig===last)return;last=sig;want==='tx'?tx(j):bcr(j,hist)}catch(e){fail(e)}}
+const pick=(on,key,val,...k)=>h('button',{class:'pick'+(on?' on':''),onclick:()=>{sel[key]=val;load()}},...k);
+// Big Road: cùng cửa thì xuống dòng, đổi cửa thì sang cột; hòa bỏ qua
+function big(seq){const box=h('div',{class:'board'}),used=new Set();let col=-1,c=0,r=0,prev='';for(const x of seq){if(x==='T')continue;if(x!==prev){c=++col;r=0;prev=x}else if(r<5&&!used.has(c+','+(r+1)))r++;else c++;used.add(c+','+r);box.append(h('i',{class:x,style:`grid-area:${r+1}/${c+1}`}))}setTimeout(()=>box.scrollLeft=1e5);return box}
+const bead=list=>h('div',{class:'board bead'},list.map(([c,t])=>h('i',{class:c},t)));
+function histTable(rows){const shown=rows.filter(x=>filter==='all'||x.res===filter);return h('div',{},h('h3',{},'Lịch sử dự đoán'),
+ h('div',{class:'row'},[['all','Tất cả'],['win','Đúng'],['lose','Sai']].map(([k,v])=>h('button',{class:filter===k?'on':'',onclick:()=>{filter=k;load()}},v))),
+ shown.length?h('div',{class:'scroll'},h('table',{},h('tr',{},['Ván','Đoán','Ra','Chấm'].map(v=>h('th',{},v))),shown.map(x=>h('tr',{},h('td',{},x.id,x.sub&&h('div',{class:'dim'},x.sub)),h('td',{},x.guess||'—'),h('td',{},x.out),h('td',{class:x.res},{win:'Đúng',lose:'Sai',hoa:'Hòa'}[x.res]||'—'))))):h('p',{class:'dim'},'Chưa có ván nào để hiện.'))}
+const json=o=>h('details',{},h('summary',{},'JSON trả về'),h('button',{onclick:()=>copy(JSON.stringify(o,null,2))},'Sao chép JSON'),h('pre',{},JSON.stringify(o,null,2)));
+function face(t){if(!t.anh)return null;const i=h('img',{src:'/dealer/'+t.ban,alt:t.dealer||'Dealer'});i.onerror=()=>{i.onerror=null;i.src=t.anh};return i}
+function bcr(j,hs){const t=j.bcr.find(x=>x.ban===sel.bcr);if(!t)return paint(h('p',{},'Chưa có bàn nào, đang chờ nguồn.'));const{live,...pub}=t;pub.cau=t.cau.slice(-30);
+ paint(h('div',{class:'strip'},j.bcr.map(x=>pick(x.ban===t.ban,'bcr',x.ban,face(x),h('span',{},'Bàn '+x.ban,h('small',{},x.dudoan+' '+x.tile))))),
+ h('div',{class:'hero'},face(t),h('div',{},h('h2',{},'Bàn '+t.ban+', '+(t.dealer||'chưa rõ dealer')),h('div',{class:'big'},t.dudoan.toUpperCase()+' '+t.tile),h('div',{class:'dim'},[t.xao_bai?'Đang xào bài':live?'Ván '+t.van:'Bàn nghỉ',t.cau_dep,hs.stats.total&&'đúng '+hs.stats.win+', sai '+hs.stats.lose].filter(Boolean).join(', ')))),
+ h('h3',{},'Cầu lớn'),big(t.cau),h('h3',{},'Bảng hạt'),bead([...t.cau].map(c=>[c,c])),
+ histTable(hs.items.map(x=>({id:'#'+x.van,sub:x.dealer,guess:x.dudoan,out:x.ketqua,res:x.trangthai}))),json(pub))}
+function tx(j){const g=j.games.find(x=>x.id===sel.tx)||j.games[0];sel.tx=g.id;const d=g.live&&g.live.data,list=g.list,done=list.filter(x=>x.dd),win=done.filter(x=>x.dd===x.kq).length;
+ $('#note').textContent=j.hasKey?'':'Thiếu token nguồn tài xỉu.';
+ paint(h('div',{class:'strip'},j.games.map(x=>pick(x.id===g.id,'tx',x.id,h('span',{},x.id.toUpperCase(),h('small',{},x.live?.data?.du_doan||'đang chờ'))))),
+ h('div',{class:'hero'},h('div',{},h('h2',{},g.id.toUpperCase()),h('div',{class:'big'},d?d.du_doan+' '+(d.do_tin_cay||''):'Đang chờ nguồn'),h('div',{class:'dim'},g.live?.err||(d?'Phiên '+d.phien_hien_tai+', vừa ra '+[d.xuc_xac_1,d.xuc_xac_2,d.xuc_xac_3].join('-')+' = '+d.tong+' '+d.ket_qua:'')),d?.dudoan_vi&&h('div',{},'Vị: '+d.dudoan_vi),done.length>0&&h('div',{},'Đúng '+win+'/'+done.length+' phiên'))),
+ h('h3',{},'Tổng điểm, mới nhất bên phải'),bead(list.slice().reverse().map(x=>[x.kq,x.tong])),
+ histTable(list.map(x=>({id:x.phien,sub:x.xx.join('-')+' = '+x.tong,guess:x.dd,out:x.kq,res:x.dd?(x.dd===x.kq?'win':'lose'):''}))),d&&json(d))}
+const stat=(k,v)=>h('div',{class:'stat'},h('span',{class:'dim'},k),h('b',{},String(v)));
+const when=t=>t?new Date(t).toLocaleString('vi-VN'):'chưa có';
+async function dash(){const j=await api('/overview');if(tab!=='dash')return;const o=j.overall,m=Math.floor(j.uptime/60000);
+ paint(h('h1',{},'Tổng quan hệ thống'),h('div',{class:'stats'},stat('Nguồn dữ liệu',j.source.ok?'🟢 Ổn':'🔴 Lỗi'),stat('Uptime',Math.floor(m/60)+'h '+m%60+'p'),stat('Lưu trữ',j.storage),stat('Token hoạt động',j.tokens.active+'/'+j.tokens.total),stat('Bàn đang chạy',j.tables.filter(t=>t.live).length+'/'+j.tables.length),stat('Tỉ lệ đúng',o.rate+'%'),stat('Đúng / Sai / Hòa',o.win+' / '+o.lose+' / '+o.hoa),stat('Lót Tie trúng (nền 9.5%)',o.tie.hit+'/'+o.tie.calls+(o.tie.calls?' = '+(o.tie.hit/o.tie.calls*100).toFixed(1)+'%':''))),
+ j.source.err&&h('p',{class:'lose'},'Lỗi nguồn: '+j.source.err),h('h3',{},'Đúng theo mức tỉ lệ'),
+ ...o.calib.map(c=>h('div',{},c.k+'%: '+c.rate+'% ('+(c.win+c.lose)+' ván)',h('div',{class:'bar'},h('span',{style:'width:'+c.rate+'%'})))),
+ h('h3',{},'Từng bàn'),h('div',{class:'scroll'},h('table',{},h('tr',{},['Bàn','Dự đoán','Đúng','Trạng thái'].map(v=>h('th',{},v))),j.tables.map(t=>h('tr',{},h('td',{},t.ban),h('td',{},t.name+' '+t.tile+'%'),h('td',{},t.stats.rate+'%'),h('td',{},t.live?'chạy':'nghỉ'))))))}
+async function sec(){const j=await api('/security');if(tab!=='sec')return;
+ paint(h('h1',{},'Bảo mật'),h('div',{class:'stats'},stat('Lượt bị chặn gần đây',j.denied.length),stat('IP đang bị khóa',j.blocked.length)),
+ ...j.blocked.map(b=>h('div',{class:'tools'},b.ip+' ('+b.n+' lần sai)',h('button',{onclick:()=>api('/security/'+encodeURIComponent(b.ip),'DELETE').then(load).catch(fail)},'Mở khóa IP'))),
+ h('h3',{},'Nhật ký truy cập bị chặn'),h('div',{class:'scroll'},h('table',{},h('tr',{},['Lúc','IP','Đường dẫn','Lý do'].map(v=>h('th',{},v))),j.denied.map(d=>h('tr',{},[when(d.t),d.ip,d.path,d.error].map(v=>h('td',{},v)))))))}
+let q='',st='all',order='new';const picked=new Set();
+const LABEL={active:'Đang chạy',pending:'Chưa kích hoạt',locked:'Đã khóa',expired:'Hết hạn'};
+async function keys(){const j=await api('/tokens');if(tab!=='key')return;
+ const soon=t=>t.status==='active'&&!t.unlimited&&t.expiresAt-j.now<864e5;
+ const num=v=>h('input',{type:'number',min:'0',value:v,style:'width:80px'});
+ const nm=h('input',{placeholder:'Tên khách'}),day=num(0),hr=num(1),qty=num(1),dev=h('select',{},[1,2,3,5,10].map(n=>h('option',{value:n},n+' máy')));dev.value=1;
+ const make=async()=>{try{const out=[],n=Math.min(50,Math.max(1,+qty.value||1));for(let i=1;i<=n;i++){const r=await api('/tokens','POST',{name:(nm.value||'Khach')+(n>1?' '+i:''),days:+day.value,hours:+hr.value});await api('/tokens/'+r.record.id,'PATCH',{maxDev:+dev.value});out.push(r.message)}await keys();copy(out.join('\n\n----------\n\n'))}catch(e){fail(e)}};
+ const act=(t,b)=>api('/tokens/'+t.id,b?'PATCH':'DELETE',b||undefined).then(keys).catch(fail);
+ const bulk=async b=>{try{for(const t of j.items.filter(t=>picked.has(t.id)&&!t.master))await api('/tokens/'+t.id,b?'PATCH':'DELETE',b||undefined);picked.clear();await keys()}catch(e){fail(e)}};
+ const sure=(label,fn)=>h('button',{class:'lose',onclick:e=>{const b=e.target;if(b.textContent!=='Bấm lần nữa')return b.textContent='Bấm lần nữa';fn()}},label);
+ const list=h('div',{class:'list'});
+ const shown=()=>j.items.filter(t=>(t.name+' '+t.token+' '+t.lastIp).toLowerCase().includes(q.toLowerCase())&&(st==='all'||(st==='soon'?soon(t):t.status===st))).sort((a,b)=>order==='use'?b.requests-a.requests:order==='exp'?(a.expiresAt||9e15)-(b.expiresAt||9e15):b.createdAt-a.createdAt);
+ const card=t=>{const name=h('input',{value:t.name,style:'width:100%'}),add=num(1),unit=h('select',{},h('option',{value:'addHours'},'giờ'),h('option',{value:'addDays'},'ngày')),md=num(t.maxDev),rate=num(t.rate);
+  return h('section',{class:'card'+(['active','pending'].includes(t.status)?'':' off')},
+   h('label',{},h('input',{type:'checkbox',...(picked.has(t.id)?{checked:''}:{}),onchange:e=>e.target.checked?picked.add(t.id):picked.delete(t.id)}),' ',h('b',{},t.name),t.master&&' 👑'),
+   h('div',{},LABEL[t.status]+(soon(t)?' ⚠️ sắp hết':'')+', '+(t.unlimited?'vĩnh viễn':t.status==='pending'?[t.days&&t.days+' ngày',t.hours&&t.hours+' giờ'].filter(Boolean).join(' '):'đến '+when(t.expiresAt))),
+   h('div',{class:'dim'},(t.token?t.token.slice(0,8)+'••••'+t.token.slice(-4):'không giải mã được')+', '+t.devs+'/'+t.maxDev+' máy, '+t.requests+' lượt'),
+   (t.devList||[]).length?h('div',{class:'dim',style:'margin-top:6px'},t.devList.map((d,i)=>h('div',{style:'overflow-wrap:anywhere'},'📱 '+(i+1)+'. '+d.name+' | IP '+(d.ip||'chưa rõ')+(d.last?' | vào '+new Date(d.last).toLocaleString('vi-VN'):'')))):null,
+   h('div',{class:'tools'},h('button',{onclick:()=>api('/tokens/'+t.id+'/message').then(r=>copy(r.message)).catch(fail)},'Chép tin'),t.token&&h('button',{onclick:()=>copy(t.token)},'Chép token'),!t.master&&h('button',{onclick:()=>act(t,{disabled:t.status!=='locked'})},t.status==='locked'?'Mở':'Khóa')),
+   h('details',{},h('summary',{},'Nâng cao'),h('div',{class:'dim'},'Tạo: '+when(t.createdAt)+' | Dùng cuối: '+when(t.lastUsed)+' | IP: '+(t.lastIp||'chưa có')),
+    h('div',{class:'tools'},name,h('button',{onclick:()=>act(t,{name:name.value})},'Đổi tên')),
+    !t.unlimited&&h('div',{class:'tools'},add,unit,h('button',{onclick:()=>act(t,{[unit.value]:+add.value})},'Cộng'),h('button',{onclick:()=>act(t,{[unit.value]:-add.value})},'Trừ')),
+    h('div',{class:'tools'},h('label',{},'Máy ',md),h('label',{},'Lượt/phút (0 = mặc định) ',rate),h('button',{onclick:()=>act(t,{maxDev:+md.value,rate:+rate.value})},'Lưu'),h('button',{onclick:()=>act(t,{resetDevices:true})},'Đặt lại máy'),!t.master&&sure('Xóa',()=>act(t)))))};
+ const draw=()=>list.replaceChildren(...shown().map(card));draw();
+ const pickBox=(val,set,opts)=>{const s=h('select',{onchange:e=>{set(e.target.value);draw()}},opts.map(([k,v])=>h('option',{value:k},v)));s.value=val;return s};
+ const csv=()=>{const c=v=>'"'+String(v).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';const rows=[['ten','token','trangthai','hethan','luot','ip'],...shown().map(t=>[t.name,t.token,LABEL[t.status],t.expiresAt?when(t.expiresAt):'',t.requests,t.lastIp])];h('a',{href:URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(c).join(',')).join('\n')],{type:'text/csv'})),download:'tokens.csv'}).click()};
+ const count=s=>j.items.filter(t=>t.status===s).length;
+ paint(h('h1',{},'Quản lý token'),h('div',{class:'stats'},stat('Tổng',j.items.length),stat('Đang chạy',count('active')),stat('Chưa kích hoạt',count('pending')),stat('Sắp hết (24h)',j.items.filter(soon).length),stat('Hết hạn',count('expired'))),
+ h('h3',{},'Tạo token'),h('div',{class:'tools'},[[0,1],[0,3],[0,12],[1,0],[7,0],[30,0]].map(([d,g])=>h('button',{onclick:()=>{day.value=d;hr.value=g}},d?d+' ngày':g+' giờ'))),
+ h('div',{class:'tools'},nm,h('label',{},'Ngày ',day),h('label',{},'Giờ ',hr),h('label',{},'Số lượng ',qty),dev,h('button',{class:'go',onclick:make},'Tạo và sao chép')),
+ h('h3',{},'Danh sách'),h('div',{class:'tools'},h('input',{placeholder:'🔍 Tìm tên, token, IP',value:q,oninput:e=>{q=e.target.value;draw()}}),pickBox(st,v=>st=v,[['all','Tất cả'],...Object.entries(LABEL),['soon','Sắp hết']]),pickBox(order,v=>order=v,[['new','Mới nhất'],['use','Dùng nhiều'],['exp','Gần hết hạn']]),h('button',{onclick:csv},'Xuất CSV')),
+ h('div',{class:'tools'},h('button',{onclick:()=>{shown().forEach(t=>picked.add(t.id));draw()}},'Chọn hết'),h('button',{onclick:()=>{picked.clear();draw()}},'Bỏ chọn'),h('button',{onclick:()=>bulk({disabled:true})},'Khóa'),h('button',{onclick:()=>bulk({disabled:false})},'Mở'),h('button',{onclick:()=>bulk({addDays:1})},'+1 ngày'),sure('Xóa đã chọn',()=>bulk())),
+ list,h('h3',{},'Sao lưu'),h('div',{class:'tools'},h('button',{onclick:()=>fetch(API+'/backup',{headers:{Authorization:'Bearer '+ses}}).then(r=>r.blob()).then(b=>h('a',{href:URL.createObjectURL(b),download:'backup.json'}).click()).catch(fail)},'Tải backup'),h('label',{},'Khôi phục (gộp) ',h('input',{type:'file',accept:'.json',onchange:async e=>{try{await api('/restore','POST',{mode:'merge',data:JSON.parse(await e.target.files[0].text())});keys()}catch(x){fail(x)}}}))))}
+function theme(m){document.documentElement.dataset.theme=m;$('#theme').textContent=m==='dark'?'Nền trắng':'Nền đen';try{localStorage.setItem('theme',m)}catch(e){}}
+$('#theme').onclick=()=>theme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+let saved;try{saved=localStorage.getItem('theme')}catch(e){}theme(saved||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+const BASE=location.origin;
+function sample(tk){return `<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<h3>Baccarat</h3><div id="bcr"></div>
+<h3>Tài xỉu</h3><pre id="tx"></pre>
+<script>
+const BASE = '${BASE}', TOKEN = '${tk}';
+let dev = localStorage.getItem('dev');
+if (!dev) {
+  dev = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem('dev', dev);
+}
+async function get(path) {
+  const r = await fetch(BASE + path, { headers: { 'X-Token': TOKEN, 'X-Device': dev } });
+  const j = await r.json();
+  if (!r.ok) throw Error(j.message || j.error);
+  return j;
+}
+async function load() {
+  try {
+    const all = await get('/bcr/all');
+    document.getElementById('bcr').replaceChildren(...all.data.map(t => {
+      const row = document.createElement('p'), img = new Image(48, 48);
+      if (t.anh) img.src = t.anh;
+      row.append(img, ' Bàn ' + t.ban + ' | ' + (t.dealer || '') + ' | ' + t.dudoan + ' ' + t.tile);
+      return row;
+    }));
+  } catch (e) { document.getElementById('bcr').textContent = e.message; }
+  try {
+    document.getElementById('tx').textContent = JSON.stringify(await get('/tx/hitclub-md5'), null, 2);
+  } catch (e) { document.getElementById('tx').textContent = e.message; }
+  setTimeout(load, 3000);
+}
+load();
+<\/script>`}
+const GAMES=['hitclub-md5','hitclub-tx','hitclub-sicbo','sunwin-tx','sunwin-sicbo','betvip-tx','betvip-md5'];
+function docs(){
+ const tk=h('input',{placeholder:'Dán token vào đây',style:'width:100%'}),body=h('div',{});
+ const block=(title,text)=>[h('h3',{},title),h('pre',{},text),h('button',{class:'copy',onclick:()=>copy(text)},'Sao chép')];
+ const draw=()=>{const t=tk.value.trim()||'TOKEN',url=p=>BASE+p+'?token='+t,out=h('pre',{},'Chưa gọi'),
+  path=h('select',{},['/bcr','/bcr/all','/bcr/c01','/bcr/history/c01',...GAMES.map(g=>'/tx/'+g)].map(p=>h('option',{value:p},p)));
+  const run=async()=>{try{const r=await fetch(path.value,{headers:{'X-Token':tk.value.trim()}});out.textContent='HTTP '+r.status+'\n'+await r.text()}catch(e){out.textContent=e.message}};
+  body.replaceChildren(...[
+   h('h3',{},'Gọi thử'),h('div',{class:'row'},path,h('button',{class:'go',onclick:run},'Gọi')),
+   h('p',{class:'dim'},'Gọi bằng token khách sẽ bắt đầu tính giờ và chiếm 1 máy. Nên thử bằng token master.'),out,
+   block('🔒 Bắt buộc có token',`Mọi API dự đoán và lịch sử (/bcr..., /tx...) chỉ trả dữ liệu khi token hợp lệ.
+Thiếu hoặc sai token (HTTP 401):
+{
+  "success": false,
+  "message": "vui long lien he telegram @K0ZT1 để hỗ trợ",
+  "error": "thieu token"
+}
+Token bị khóa, hết hạn, quá số máy (HTTP 403): cùng dạng trên.`),
+   block('Baccarat',['Danh sách bàn: '+url('/bcr'),'Tất cả bàn: '+url('/bcr/all'),'Tất cả bàn, full cầu: '+url('/bcr/all')+'&full=1','1 bàn: '+url('/bcr/c01'),'Lịch sử: '+url('/bcr/history/c01')+'&limit=50'].join('\n')),
+   block('Tài xỉu (chỉ trả phiên mới nhất)',GAMES.map(g=>url('/tx/'+g)).join('\n')),
+   block('Field Baccarat',`ban, dealer, anh, anh_proxy
+dudoan, tile, dongthuan, che_do, hoa, lot_hoa
+van, trangthai (chay | nghi), cau (P, B, T)
+cau_dep, van_nguon, xao_bai, gio, dudoan_nguon
+/bcr/all: { success, exp, unl, data: [bàn] }
+Lịch sử: { success, ban, dealer, anh, stats,
+  items: [{ van, shoe, dudoan, tile, ketqua,
+    trangthai (win | lose | hoa), thoigian, dealer, anh }] }`),
+   block('Field Tài xỉu',`phien, xuc_xac_1, xuc_xac_2, xuc_xac_3, tong, ket_qua
+phien_hien_tai, du_doan, do_tin_cay, dudoan_vi`),
+   block('Cách gửi token và lỗi',`Query: ?token=TOKEN
+Header: X-Token hoặc Authorization: Bearer TOKEN
+Header X-Device: 32 ký tự hex, giữ cố định cho mỗi máy
+
+401 thiếu hoặc sai token
+403 bị khóa, hết hạn hoặc quá số máy
+404 sai bàn hoặc sai game
+429 gọi quá nhanh hoặc sai token nhiều lần
+503 tài xỉu chưa có dữ liệu`),
+   block('File HTML mẫu, lưu thành tool.html',sample(t))
+  ].flat())};
+ tk.oninput=draw;draw();$('#view').replaceChildren(h('h1',{},'Tài liệu API'),tk,body)}
+</script></body></html>
